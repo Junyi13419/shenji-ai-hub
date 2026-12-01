@@ -218,6 +218,7 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
 .card-meta{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 8px}
 .chip{font-size:11px;color:var(--sub);background:rgba(0,150,220,.08);border:1px solid rgba(0,150,220,.22);padding:3px 9px;border-radius:5px}
 .chip-deadline{color:var(--orange);background:rgba(255,157,46,.1);border-color:rgba(255,157,46,.3)}
+.chip-kind{color:#bff4ff;background:rgba(0,229,255,.12);border:1px solid rgba(0,229,255,.45);box-shadow:0 0 10px rgba(0,229,255,.18)}
 .card-desc{color:var(--sub);font-size:13px;margin-bottom:8px}
 .card-tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px}
 .mini-tag{font-size:11px;color:var(--cyan);background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.22);padding:2px 8px;border-radius:4px}
