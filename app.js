@@ -1,9 +1,9 @@
 /**
- * 全网AI资源聚合平台社区•神☯机SHENJI · 纯静态演示站
+ * 全网AI资源聚合平台社区•神☯机SHENJI · 纯静态站点
  * 数据取自项目数据库真实种子数据（2026-11-30 导出），全部交互在浏览器本地完成。
  * 业务范围（依据项目交付方案 MVP 范围）：
- *   浏览/筛选/详情/领取、导流跳转、收藏、订阅、智能体、数据大屏、个人中心、后台审核
- * 无后端依赖，便于公网静态托管演示；领取/收藏/订阅/额度数据存 localStorage，刷新不丢。
+ *   注册登录、浏览/筛选/详情/领取、导流跳转、收藏、订阅、智能体、数据大屏、个人中心、后台审核
+ * 无后端依赖，便于公网静态托管；账户与领取/收藏/订阅/额度数据存 localStorage，按账户隔离，刷新不丢。
  */
 
 // ============ 真实数据（国内 15 家 + 国外 12 家，共 27 家全网平台） ============
@@ -174,7 +174,7 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-/* localStorage 持久化：领取 / 收藏 / 订阅 / 导流额度 / 对话 */
+/* localStorage 持久化：账户 / 领取 / 收藏 / 订阅 / 导流额度 / 对话（按账户隔离） */
 const store = {
   get(key, def) {
     try { const v = localStorage.getItem('sj_' + key); return v ? JSON.parse(v) : def; }
@@ -184,26 +184,82 @@ const store = {
     try { localStorage.setItem('sj_' + key, JSON.stringify(val)); } catch (e) {}
   },
 };
-let claims = store.get('claims', []);
-let favorites = store.get('favorites', []);
-let subscriptions = store.get('subs', []);
-let chatLog = store.get('chat', []);
 
-/* 导流额度：每用户每自然日 20 次（拍板 A-5） */
+/* ============ 账户系统（纯前端方案：注册/登录/退出，数据按账户隔离） ============ */
+/* 说明：静态站点无后端，账户与业务数据存于浏览器 localStorage；密码仅做本地哈希，不上传任何服务端。 */
+function hashPwd(pwd) {
+  let h = 5381;
+  const s = String(pwd);
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return 'h' + h.toString(16);
+}
+const users = store.get('users', []);
+let sessionUser = store.get('session', '');
+
+function currentUser() { return sessionUser; }
+function isLoggedIn() { return !!sessionUser; }
+
+function registerUser(username, pwd) {
+  const name = (username || '').trim();
+  if (name.length < 3) return { ok: false, msg: '用户名至少 3 个字符' };
+  if (pwd.length < 6) return { ok: false, msg: '密码至少 6 位' };
+  if (users.some((u) => u.username.toLowerCase() === name.toLowerCase())) return { ok: false, msg: '该用户名已被注册' };
+  users.push({ username: name, pwdHash: hashPwd(pwd), createdAt: new Date().toLocaleString('zh-CN') });
+  store.set('users', users);
+  sessionUser = name;
+  store.set('session', name);
+  reloadUserData();
+  return { ok: true };
+}
+
+function loginUser(username, pwd) {
+  const name = (username || '').trim();
+  const u = users.find((x) => x.username.toLowerCase() === name.toLowerCase());
+  if (!u) return { ok: false, msg: '用户不存在，请先注册' };
+  if (u.pwdHash !== hashPwd(pwd)) return { ok: false, msg: '密码错误' };
+  sessionUser = u.username;
+  store.set('session', sessionUser);
+  reloadUserData();
+  return { ok: true };
+}
+
+function logoutUser() {
+  sessionUser = '';
+  store.set('session', '');
+  reloadUserData();
+}
+
+/* 业务数据按当前登录账户隔离；未登录时使用匿名空间 */
+function userKey(suffix) { return sessionUser ? 'u_' + sessionUser + '_' + suffix : 'anon_' + suffix; }
+
+let claims = store.get(userKey('claims'), []);
+let favorites = store.get(userKey('favorites'), []);
+let subscriptions = store.get(userKey('subs'), []);
+let chatLog = store.get(userKey('chat'), []);
+
+/* 切换账户（登录/退出）后重新载入该账户的业务数据 */
+function reloadUserData() {
+  claims = store.get(userKey('claims'), []);
+  favorites = store.get(userKey('favorites'), []);
+  subscriptions = store.get(userKey('subs'), []);
+  chatLog = store.get(userKey('chat'), []);
+}
+
+/* 导流额度：每账户每自然日 20 次 */
 const DAILY_REDIRECT_QUOTA = 20;
 function todayKey() {
   const d = new Date();
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 function quotaState() {
-  const q = store.get('quota', { date: todayKey(), used: 0 });
+  const q = store.get(userKey('quota'), { date: todayKey(), used: 0 });
   if (q.date !== todayKey()) return { date: todayKey(), used: 0, remaining: DAILY_REDIRECT_QUOTA };
   return { date: q.date, used: q.used, remaining: Math.max(0, DAILY_REDIRECT_QUOTA - q.used) };
 }
 function consumeQuota() {
   const q = quotaState();
   q.used += 1;
-  store.set('quota', q);
+  store.set(userKey('quota'), q);
   return q;
 }
 
@@ -258,23 +314,32 @@ function route() {
 }
 
 // ============ 交互绑定 ============
+/* 需登录的操作统一入口：未登录时提示并弹出注册/登录弹窗 */
+function requireLogin(action) {
+  if (isLoggedIn()) return true;
+  toast(`请先注册或登录，再进行${action || '该操作'}`);
+  openAuthModal();
+  return false;
+}
+
 function bindClaimButtons(scope) {
   scope.querySelectorAll('[data-claim]').forEach((btn) => {
     if (btn._bound) return;
     btn._bound = true;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (!requireLogin('领取')) return;
       const id = Number(btn.getAttribute('data-claim'));
       const r = RESOURCES.find((x) => x.id === id);
       if (!r) return;
       if (isClaimed(id)) { toast('该资源已领取过，无需重复领取'); return; }
       claims.unshift({ id, title: r.title, platform: r.platform, claim_method: r.claim_method, quota: r.quota, time: new Date().toLocaleString('zh-CN') });
-      store.set('claims', claims);
+      store.set(userKey('claims'), claims);
       toast(`已领取「${r.title}」，正在为你发起导流…`);
       refreshClaimUI(scope);
       // 导流：先反馈再跳转，避免"按了没反应"的生硬感
       const q = consumeQuota();
-      if (q.remaining < 0) { toast('今日导流额度已用完，登录后可继续使用'); return; }
+      if (q.remaining < 0) { toast('今日导流额度已用完，明日可恢复'); return; }
       setTimeout(() => {
         window.open(r.url || platformHome(r.platform), '_blank', 'noopener');
       }, 1100);
@@ -288,6 +353,7 @@ function bindFavoriteButtons(scope) {
     btn._bound = true;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (!requireLogin('收藏')) return;
       const id = Number(btn.getAttribute('data-fav'));
       if (isFavorited(id)) {
         favorites = favorites.filter((x) => x !== id);
@@ -296,7 +362,7 @@ function bindFavoriteButtons(scope) {
         favorites.unshift(id);
         toast('已加入收藏');
       }
-      store.set('favorites', favorites);
+      store.set(userKey('favorites'), favorites);
       refreshFavUI(scope);
     });
   });
@@ -308,6 +374,7 @@ function bindSubscribeButtons(scope) {
     btn._bound = true;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (!requireLogin('订阅')) return;
       const key = btn.getAttribute('data-sub');
       if (isSubscribed(key)) {
         subscriptions = subscriptions.filter((s) => s.target !== key);
@@ -316,7 +383,7 @@ function bindSubscribeButtons(scope) {
         subscriptions.unshift({ target: key, type: key.includes(':') ? key.split(':')[0] : 'platform', time: new Date().toLocaleString('zh-CN') });
         toast('订阅成功，上新资源将第一时间通知你');
       }
-      store.set('subs', subscriptions);
+      store.set(userKey('subs'), subscriptions);
       refreshSubUI(scope);
     });
   });
@@ -445,7 +512,7 @@ function pageResources(el, params) {
     <section class="resources">
       <div class="page-head">
         <h2>资源库</h2>
-        <p class="sub">共 <b>${RESOURCES.length}</b> 条已收录资源，支持多维筛选、收藏与导流领取。</p>
+        <p class="sub">共 <b>${RESOURCES.length}</b> 条已收录资源，按板块分类展示，支持多维筛选、收藏与导流领取。</p>
       </div>
       <div class="filters">
         <select id="fKind" class="select"><option value="">全部板块</option>${SECTIONS.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}</select>
@@ -482,6 +549,10 @@ function pageResources(el, params) {
   renderResList();
 }
 
+/* 资源列表：按板块分类分区展示，避免全部资源混排杂乱
+ * - 未指定板块时：每个板块一个区块（板块名 + 说明 + 数量 + 卡片）
+ * - 指定单一板块时：直接展示该板块卡片
+ * - 搜索/筛选时：在所选范围内分组展示 */
 function renderResList() {
   let list = RESOURCES.filter((r) => {
     if (resState.kind && r.kind !== resState.kind) return false;
@@ -498,9 +569,40 @@ function renderResList() {
   if (resState.sort === 'id') list = [...list].sort((a, b) => a.id - b.id);
   if (resState.sort === 'kind') list = [...list].sort((a, b) => (KIND_ORDER[a.kind] || 9) - (KIND_ORDER[b.kind] || 9) || a.id - b.id);
   const box = document.getElementById('resList');
-  box.innerHTML = list.length
-    ? `<div class="result-count">找到 <b>${list.length}</b> 条资源</div><div class="card-list">${list.map(resourceCard).join('')}</div>`
-    : `<div class="state empty">暂无符合条件的资源，试试调整筛选条件。</div>`;
+
+  if (!list.length) {
+    box.innerHTML = `<div class="state empty">暂无符合条件的资源，试试调整筛选条件。</div>`;
+    bindAll(box);
+    return;
+  }
+
+  const countLine = `<div class="result-count">找到 <b>${list.length}</b> 条资源${resState.kind ? '' : '，已按板块分类'}</div>`;
+
+  // 单一板块筛选：直接展示该板块卡片（保留板块标题条）
+  if (resState.kind) {
+    const sec = SECTIONS.find((s) => s.id === resState.kind);
+    box.innerHTML = countLine + `
+      <section class="kind-block">
+        <div class="kind-head"><div><h3>${esc(sec ? sec.name : resState.kind)}</h3><p class="kind-desc">${esc(sec ? sec.desc : '')}</p></div><span class="kind-count">${list.length} 条</span></div>
+        <div class="card-list">${list.map(resourceCard).join('')}</div>
+      </section>`;
+    bindAll(box);
+    return;
+  }
+
+  // 全部板块：按板块分组展示，仅渲染有资源的板块区块
+  const groups = SECTIONS.map((s) => ({ sec: s, items: list.filter((r) => r.kind === s.id) })).filter((g) => g.items.length);
+  box.innerHTML = countLine + groups.map((g) => `
+    <section class="kind-block" id="kind-${esc(g.sec.id)}">
+      <div class="kind-head">
+        <div>
+          <h3><span class="kind-dot kind-dot-${esc(g.sec.id)}"></span>${esc(g.sec.name)}</h3>
+          <p class="kind-desc">${esc(g.sec.desc)}</p>
+        </div>
+        <span class="kind-count">${g.items.length} 条</span>
+      </div>
+      <div class="card-list">${g.items.map(resourceCard).join('')}</div>
+    </section>`).join('');
   bindAll(box);
 }
 
@@ -539,7 +641,7 @@ function pageResourceDetail(el, id) {
           <button class="btn ${subbed ? 'btn-orange' : 'btn-ghost'}" data-sub="${subKey}">${subbed ? '已订阅该平台' : '订阅该平台更新'}</button>
         </div>
         ${r.risk ? `<div class="risk-box">⚠ 该资源存在活动变更风险，导流后请以平台官方页面为准。</div>` : `<div class="risk-box ok">✓ 该资源信息已核验，可放心领取导流。</div>`}
-        <div class="notice">演示站：领取后将模拟导流，新窗口打开「${esc(platformName(r.platform))}」官网，不会执行真实领取。</div>
+        <div class="notice">点击领取后，将为你打开「${esc(platformName(r.platform))}」官网，按官网活动页指引完成领取。</div>
       </div>
     </section>`;
   bindAll(el);
@@ -607,11 +709,33 @@ function pageSubscriptions(el) {
 function pageMe(el) {
   const q = quotaState();
   const qPct = Math.min(100, (q.used / DAILY_REDIRECT_QUOTA) * 100);
+  const loggedIn = isLoggedIn();
+  const me = users.find((u) => u.username === currentUser());
   el.innerHTML = `
     <section class="me">
-      <div class="page-head"><h2>个人中心</h2><p class="sub">领取、收藏、订阅与导流额度一览。</p></div>
+      <div class="page-head"><h2>个人中心</h2><p class="sub">账户信息、领取、收藏、订阅与导流额度一览。</p></div>
+      ${loggedIn
+        ? `<div class="panel"><div class="panel-pad">
+          <h3>账户信息</h3>
+          <div class="me-account">
+            <div class="me-avatar">${esc((currentUser() || '?').charAt(0).toUpperCase())}</div>
+            <div class="me-acc-info">
+              <div class="me-acc-name">${esc(currentUser())}</div>
+              <div class="me-acc-meta">注册时间：${esc(me ? me.createdAt : '-')}</div>
+            </div>
+            <button class="btn btn-ghost" id="btnLogout" type="button">退出登录</button>
+          </div>
+        </div></div>`
+        : `<div class="panel"><div class="panel-pad">
+          <h3>账户</h3>
+          <p class="me-empty">当前未登录。注册或登录后，领取、收藏、订阅与导流额度将按账户保存。</p>
+          <div class="detail-actions">
+            <button class="btn btn-primary" id="btnRegister" type="button">注册账户</button>
+            <button class="btn btn-ghost" id="btnLogin" type="button">登录</button>
+          </div>
+        </div></div>`}
       <div class="panel"><div class="panel-pad">
-        <h3>导流额度 <span class="panel-sub">每自然日 ${DAILY_REDIRECT_QUOTA} 次（拍板 A-5）</span></h3>
+        <h3>导流额度 <span class="panel-sub">每账户每自然日 ${DAILY_REDIRECT_QUOTA} 次</span></h3>
         <div class="quota-line">
           <span>今日已用 ${q.used} / ${DAILY_REDIRECT_QUOTA}</span>
           <div class="quota-bar"><div class="quota-fill ${qPct > 80 ? 'hot' : ''}" style="width:${qPct}%"></div></div>
@@ -634,6 +758,20 @@ function pageMe(el) {
         </div>
       </div></div>
     </section>`;
+  if (loggedIn) {
+    const lo = document.getElementById('btnLogout');
+    if (lo) lo.addEventListener('click', () => {
+      logoutUser();
+      toast('已退出登录');
+      renderUserBtn();
+      pageMe(el);
+    });
+  } else {
+    const reg = document.getElementById('btnRegister');
+    const login = document.getElementById('btnLogin');
+    if (reg) reg.addEventListener('click', () => openAuthModal('register'));
+    if (login) login.addEventListener('click', () => openAuthModal('login'));
+  }
 }
 
 // ============ 页面：数据大屏 ============
@@ -644,7 +782,7 @@ function pageScreen(el) {
   const maxMethod = Math.max(...Object.values(methodCount), 1);
   el.innerHTML = `
     <section class="screen">
-      <div class="screen-head"><h2>运营数据大屏</h2><span class="screen-tag">演示数据 · 完整大屏见顶部「数据大屏」入口</span></div>
+      <div class="screen-head"><h2>运营数据大屏</h2><span class="screen-tag">完整大屏见顶部「数据大屏」入口</span></div>
       <div class="screen-grid">
         <div class="screen-card big">
           <div class="screen-num">${PLATFORMS.length}</div><div class="screen-label">接入平台</div>
@@ -699,7 +837,7 @@ function pageAgent(el) {
   if (!chatLog.length) chatLog.push({ role: 'bot', text: '你好！我是 AI 资源助手，可以帮你搜索、推荐 AI 资源，或查询资源的领取指引。试试问我「有哪些免费的 AI 资源」。' });
   el.innerHTML = `
     <section class="agent">
-      <div class="page-head"><h2>AI 资源助手</h2><p class="sub">对话式检索 · 工具调用 · 结果卡片（演示为本地规则匹配）</p></div>
+      <div class="page-head"><h2>AI 资源助手</h2><p class="sub">对话式检索 · 工具调用 · 结果卡片</p></div>
       <div class="chat-box">
         <div class="chat-log" id="chatLog">${chatLog.map((m) => `
           <div class="msg ${m.role}"><div class="msg-avatar">${m.role === 'bot' ? 'AI' : '我'}</div><div class="msg-body">${m.text}</div></div>`).join('')}</div>
@@ -721,7 +859,7 @@ function pageAgent(el) {
     chatLog.push({ role: 'user', text: esc(q) });
     const botMsg = { role: 'bot', text: agentReply(q) };
     chatLog.push(botMsg);
-    store.set('chat', chatLog);
+    store.set(userKey('chat'), chatLog);
     input.value = '';
     pageAgent(el);
     const log = document.getElementById('chatLog');
@@ -771,13 +909,13 @@ function pageAdmin(el) {
     { id: 'T-2403', platform: 'zhipu', status: 'failed', time: '今日 03:10' },
   ];
   const auditRows = [
-    { platform: 'deepseek', target: 'platform.deepseek.com', user: '演示用户', ip: '127.0.0.1', status: 'success' },
-    { platform: 'kimi', target: 'platform.moonshot.cn', user: '演示用户', ip: '127.0.0.1', status: 'success' },
-    { platform: 'zhipu', target: 'open.bigmodel.cn', user: '演示用户', ip: '127.0.0.1', status: 'failed' },
+    { platform: 'deepseek', target: 'platform.deepseek.com', user: '本地用户', ip: '127.0.0.1', status: 'success' },
+    { platform: 'kimi', target: 'platform.moonshot.cn', user: '本地用户', ip: '127.0.0.1', status: 'success' },
+    { platform: 'zhipu', target: 'open.bigmodel.cn', user: '本地用户', ip: '127.0.0.1', status: 'failed' },
   ];
   el.innerHTML = `
     <section class="admin">
-      <div class="page-head"><h2>管理后台</h2><p class="sub">资源审核 · 采集任务 · 导流审计（演示视图）</p></div>
+      <div class="page-head"><h2>管理后台</h2><p class="sub">资源审核 · 采集任务 · 导流审计</p></div>
       <div class="admin-cards">
         <div class="mini-stat"><b>${RESOURCES.length}</b><span>资源总数</span></div>
         <div class="mini-stat"><b>${RESOURCES.length}</b><span>已发布</span></div>
@@ -845,9 +983,110 @@ function pageAdmin(el) {
   }
 }
 
+// ============ 注册 / 登录弹窗 ============
+/* 顶栏账户区域：未登录显示「注册 / 登录」，已登录显示用户名与退出 */
+function renderUserBtn() {
+  const btn = document.getElementById('userBtn');
+  if (!btn) return;
+  if (isLoggedIn()) {
+    const initial = (currentUser() || '?').charAt(0).toUpperCase();
+    btn.innerHTML = `<span class="user-avatar">${esc(initial)}</span><span>${esc(currentUser())}</span><span class="user-logout" id="userLogout" title="退出登录">退出</span>`;
+    btn.classList.add('logged-in');
+    const lo = document.getElementById('userLogout');
+    if (lo) lo.addEventListener('click', (e) => {
+      e.stopPropagation();
+      logoutUser();
+      toast('已退出登录');
+      renderUserBtn();
+      route();
+    });
+  } else {
+    btn.innerHTML = `<span class="user-avatar">✦</span><span>注册 / 登录</span>`;
+    btn.classList.remove('logged-in');
+  }
+}
+
+/* 注册/登录弹窗：mode = 'register' | 'login' */
+let authMode = 'login';
+function openAuthModal(mode) {
+  authMode = mode || 'login';
+  let modal = document.getElementById('authModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'authModal';
+    modal.className = 'modal';
+    modal.innerHTML = `
+      <div class="modal-mask" data-close="1"></div>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="authTitle">登录</h3>
+          <button class="modal-close" id="authClose" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-tip">账户数据保存在你的浏览器本地，仅用于本站的领取、收藏、订阅与导流额度记录。</p>
+          <label class="field-label">用户名</label>
+          <input id="authName" class="input" placeholder="至少 3 个字符" autocomplete="username" />
+          <label class="field-label">密码</label>
+          <input id="authPwd" class="input" type="password" placeholder="至少 6 位" autocomplete="current-password" />
+          <p class="modal-msg" id="authMsg"></p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" id="authSwitch" type="button">没有账户？去注册</button>
+          <button class="btn btn-primary" id="authSubmit" type="button">登录</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    document.getElementById('authClose').addEventListener('click', closeAuthModal);
+    modal.querySelector('[data-close="1"]').addEventListener('click', closeAuthModal);
+    document.getElementById('authSwitch').addEventListener('click', () => {
+      authMode = authMode === 'login' ? 'register' : 'login';
+      renderAuthModal();
+    });
+    document.getElementById('authSubmit').addEventListener('click', submitAuth);
+    ['authName', 'authPwd'].forEach((id) => {
+      document.getElementById(id).addEventListener('keyup', (e) => { if (e.key === 'Enter') submitAuth(); });
+    });
+  }
+  renderAuthModal();
+  modal.classList.add('show');
+}
+
+function closeAuthModal() {
+  const modal = document.getElementById('authModal');
+  if (modal) modal.classList.remove('show');
+}
+
+function renderAuthModal() {
+  const isReg = authMode === 'register';
+  document.getElementById('authTitle').textContent = isReg ? '注册账户' : '登录';
+  document.getElementById('authSubmit').textContent = isReg ? '注册并登录' : '登录';
+  document.getElementById('authSwitch').textContent = isReg ? '已有账户？去登录' : '没有账户？去注册';
+  document.getElementById('authMsg').textContent = '';
+  document.getElementById('authMsg').className = 'modal-msg';
+}
+
+function submitAuth() {
+  const name = document.getElementById('authName').value;
+  const pwd = document.getElementById('authPwd').value;
+  const msg = document.getElementById('authMsg');
+  const result = authMode === 'register' ? registerUser(name, pwd) : loginUser(name, pwd);
+  if (!result.ok) {
+    msg.textContent = result.msg;
+    msg.classList.add('error');
+    return;
+  }
+  msg.textContent = authMode === 'register' ? '注册成功，已自动登录' : '登录成功';
+  msg.classList.add('ok');
+  closeAuthModal();
+  renderUserBtn();
+  route();
+}
+
 // ============ 启动 ============
-document.getElementById('userBtn').addEventListener('click', () => {
-  location.hash = '#/me';
+document.getElementById('userBtn').addEventListener('click', (e) => {
+  if (e.target.closest('#userLogout')) return;
+  if (isLoggedIn()) location.hash = '#/me';
+  else openAuthModal('login');
 });
 window.addEventListener('hashchange', route);
 route();
