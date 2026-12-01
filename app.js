@@ -199,16 +199,106 @@ let sessionUser = store.get('session', '');
 function currentUser() { return sessionUser; }
 function isLoggedIn() { return !!sessionUser; }
 
-function registerUser(username, pwd) {
+/* ---- 积分系统：积分规则、余额、流水、每日签到 ---- */
+const POINTS_RULES = [
+  { reason: '注册账户', delta: 100, desc: '完成注册即送 100 积分' },
+  { reason: '每日签到', delta: 10, desc: '每个自然日签到一次，+10 积分' },
+  { reason: '领取资源', delta: 5, desc: '每成功领取 1 个资源，+5 积分' },
+  { reason: '收藏资源', delta: 2, desc: '每收藏 1 个资源，+2 积分' },
+  { reason: '订阅更新', delta: 3, desc: '每订阅 1 个平台或标签，+3 积分' },
+  { reason: '邀请注册', delta: 20, desc: '好友通过你的邀请码完成注册，+20 积分' },
+  { reason: '新人被邀', delta: 50, desc: '注册时填写邀请码，额外 +50 积分' },
+];
+
+function pointsLog() { return store.get(userKey('points'), []); }
+function pointsBalance() { return pointsLog().reduce((s, x) => s + x.delta, 0); }
+
+/* 加分并记录流水；未登录不加分 */
+function addPoints(reason, delta, extra) {
+  if (!isLoggedIn() || delta <= 0) return;
+  const log = pointsLog();
+  log.unshift({ reason, delta, extra: extra || '', time: new Date().toLocaleString('zh-CN') });
+  store.set(userKey('points'), log);
+}
+
+/* 给指定账户加分（用于邀请奖励，作用在被邀请人当前会话之外的账户上） */
+function addPointsForUser(username, reason, delta, extra) {
+  if (!username) return;
+  const old = sessionUser;
+  sessionUser = username;
+  addPoints(reason, delta, extra);
+  sessionUser = old;
+}
+
+/* 每日签到：同一自然日仅可签到一次 */
+function checkIn() {
+  if (!isLoggedIn()) return { ok: false, msg: '请先登录后再签到' };
+  const c = store.get(userKey('checkin'), { date: '' });
+  if (c.date === todayKey()) return { ok: false, msg: '今天已签到过，明天再来' };
+  store.set(userKey('checkin'), { date: todayKey() });
+  addPoints('每日签到', 10);
+  return { ok: true, msg: '签到成功，+10 积分' };
+}
+
+/* ---- 推广邀请机制：每个账户自动生成专属邀请码，注册时可填邀请码 ---- */
+function genInviteCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 8; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
+  return s;
+}
+function findInviter(code) {
+  const c = (code || '').trim().toUpperCase();
+  if (!c) return null;
+  return users.find((u) => (u.inviteCode || '').toUpperCase() === c) || null;
+}
+function myInviteCode() {
+  if (!isLoggedIn()) return '';
+  const u = users.find((x) => x.username === sessionUser);
+  return u ? (u.inviteCode || '') : '';
+}
+function inviteLink() {
+  const code = myInviteCode();
+  if (!code) return '';
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'app.html#/register?inv=' + code;
+  return base;
+}
+
+function registerUser(username, pwd, inviteCode) {
   const name = (username || '').trim();
   if (name.length < 3) return { ok: false, msg: '用户名至少 3 个字符' };
+  if (name.length > 20) return { ok: false, msg: '用户名不能超过 20 个字符' };
   if (pwd.length < 6) return { ok: false, msg: '密码至少 6 位' };
   if (users.some((u) => u.username.toLowerCase() === name.toLowerCase())) return { ok: false, msg: '该用户名已被注册' };
-  users.push({ username: name, pwdHash: hashPwd(pwd), createdAt: new Date().toLocaleString('zh-CN') });
+  const inviter = findInviter(inviteCode);
+  if ((inviteCode || '').trim() && !inviter) return { ok: false, msg: '邀请码无效，请检查后重填或留空' };
+  if (inviter && inviter.username.toLowerCase() === name.toLowerCase()) return { ok: false, msg: '不能使用自己的邀请码' };
+  // 反刷分：当前会话账户已登录时，填入自己的邀请码注册新账户视为刷分，拒绝
+  if (sessionUser) {
+    const cur = users.find((u) => u.username === sessionUser);
+    if (cur && inviter && cur.inviteCode && cur.inviteCode.toUpperCase() === (inviter.inviteCode || '').toUpperCase()) {
+      return { ok: false, msg: '不能使用当前登录账户自己的邀请码' };
+    }
+  }
+  users.push({
+    username: name,
+    pwdHash: hashPwd(pwd),
+    inviteCode: genInviteCode(),
+    invitedBy: inviter ? inviter.username : '',
+    createdAt: new Date().toLocaleString('zh-CN'),
+  });
   store.set('users', users);
   sessionUser = name;
   store.set('session', name);
   reloadUserData();
+  addPoints('注册账户', 100);
+  if (inviter) {
+    addPoints('新人被邀', 50);
+    addPointsForUser(inviter.username, '邀请注册', 20, name);
+    inviter.inviteCount = (inviter.inviteCount || 0) + 1;
+    inviter.inviteEarned = (inviter.inviteEarned || 0) + 20;
+    store.set('users', users);
+  }
   return { ok: true };
 }
 
@@ -276,6 +366,8 @@ const NAV = [
   { path: '/favorites', label: '我的收藏' },
   { path: '/subscriptions', label: '订阅管理' },
   { path: '/me', label: '个人中心' },
+  { path: '/points', label: '积分中心' },
+  { path: '/promote', label: '推广中心' },
   { path: '/agent', label: 'AI 助手' },
   { path: '/admin', label: '管理后台' },
 ];
@@ -302,9 +394,19 @@ function route() {
     '/favorites': pageFavorites,
     '/subscriptions': pageSubscriptions,
     '/me': pageMe,
+    '/points': pagePoints,
+    '/promote': pagePromote,
     '/agent': pageAgent,
     '/admin': pageAdmin,
   };
+  // 邀请链接（#/register?inv=XXX）：未登录时自动弹出注册窗并预填邀请码
+  if (path === '/register' && !isLoggedIn()) {
+    const inv = params.get('inv') || '';
+    location.hash = '#/';
+    setTimeout(() => openAuthModal('register', inv), 0);
+    return;
+  }
+  if (path === '/register' && isLoggedIn()) { location.hash = '#/me'; return; }
   // 页面切换淡入过渡，解决跳转生硬
   $app.classList.remove('page-in');
   void $app.offsetWidth;
@@ -335,7 +437,8 @@ function bindClaimButtons(scope) {
       if (isClaimed(id)) { toast('该资源已领取过，无需重复领取'); return; }
       claims.unshift({ id, title: r.title, platform: r.platform, claim_method: r.claim_method, quota: r.quota, time: new Date().toLocaleString('zh-CN') });
       store.set(userKey('claims'), claims);
-      toast(`已领取「${r.title}」，正在为你发起导流…`);
+      addPoints('领取资源', 5, r.title);
+      toast(`已领取「${r.title}」，+5 积分，正在为你发起导流…`);
       refreshClaimUI(scope);
       // 导流：先反馈再跳转，避免"按了没反应"的生硬感
       const q = consumeQuota();
@@ -360,7 +463,8 @@ function bindFavoriteButtons(scope) {
         toast('已取消收藏');
       } else {
         favorites.unshift(id);
-        toast('已加入收藏');
+        addPoints('收藏资源', 2);
+        toast('已加入收藏，+2 积分');
       }
       store.set(userKey('favorites'), favorites);
       refreshFavUI(scope);
@@ -381,7 +485,8 @@ function bindSubscribeButtons(scope) {
         toast('已取消订阅');
       } else {
         subscriptions.unshift({ target: key, type: key.includes(':') ? key.split(':')[0] : 'platform', time: new Date().toLocaleString('zh-CN') });
-        toast('订阅成功，上新资源将第一时间通知你');
+        addPoints('订阅更新', 3);
+        toast('订阅成功，+3 积分，上新资源将第一时间通知你');
       }
       store.set(userKey('subs'), subscriptions);
       refreshSubUI(scope);
@@ -754,6 +859,8 @@ function pageMe(el) {
           <a class="btn btn-primary" href="#/claims">领取记录</a>
           <a class="btn btn-ghost" href="#/favorites">我的收藏</a>
           <a class="btn btn-ghost" href="#/subscriptions">订阅管理</a>
+          <a class="btn btn-ghost" href="#/points">积分中心</a>
+          <a class="btn btn-ghost" href="#/promote">推广中心</a>
           <a class="btn btn-ghost" href="#/resources">去资源库</a>
         </div>
       </div></div>
@@ -772,6 +879,149 @@ function pageMe(el) {
     if (reg) reg.addEventListener('click', () => openAuthModal('register'));
     if (login) login.addEventListener('click', () => openAuthModal('login'));
   }
+}
+
+// ============ 页面：积分中心 ============
+function pagePoints(el) {
+  const loggedIn = isLoggedIn();
+  const balance = loggedIn ? pointsBalance() : 0;
+  const log = loggedIn ? pointsLog() : [];
+  const checked = loggedIn && store.get(userKey('checkin'), { date: '' }).date === todayKey();
+  el.innerHTML = `
+    <section class="me">
+      <div class="page-head"><h2>积分中心</h2><p class="sub">注册、签到、领取、收藏、订阅与邀请都能赚积分。</p></div>
+      <div class="panel"><div class="panel-pad">
+        <h3>我的积分</h3>
+        ${loggedIn
+          ? `<div class="points-hero">
+              <div class="points-num">${balance}</div>
+              <div class="points-label">当前可用积分</div>
+              <button class="btn ${checked ? 'btn-ghost' : 'btn-primary'}" id="btnCheckin" type="button" ${checked ? 'disabled' : ''}>${checked ? '今日已签到' : '每日签到 +10'}</button>
+            </div>`
+          : `<p class="me-empty">当前未登录。注册或登录后即可查看积分、签到赚积分。</p>
+             <div class="detail-actions">
+               <button class="btn btn-primary" id="btnRegister" type="button">注册账户</button>
+               <button class="btn btn-ghost" id="btnLogin" type="button">登录</button>
+             </div>`}
+      </div></div>
+      <div class="panel"><div class="panel-pad">
+        <h3>积分获取规则</h3>
+        <div class="rules-grid">
+          ${POINTS_RULES.map((r) => `
+            <div class="rule-card">
+              <div class="rule-head"><span class="rule-name">${r.reason}</span><span class="rule-delta">+${r.delta}</span></div>
+              <div class="rule-desc">${r.desc}</div>
+            </div>`).join('')}
+        </div>
+      </div></div>
+      <div class="panel"><div class="panel-pad">
+        <h3>积分流水 <span class="panel-sub">最近 ${log.length} 条</span></h3>
+        ${loggedIn && log.length
+          ? `<div class="log-list">
+              ${log.map((x) => `
+                <div class="log-row">
+                  <div class="log-main">
+                    <b>${esc(x.reason)}</b>
+                    <span>${esc(x.extra || '—')} · ${esc(x.time)}</span>
+                  </div>
+                  <span class="log-delta plus">+${x.delta}</span>
+                </div>`).join('')}
+            </div>`
+          : `<div class="empty-line">暂无积分记录，去签到或领取资源即可开始积累。</div>`}
+      </div></div>
+    </section>`;
+  const ci = document.getElementById('btnCheckin');
+  if (ci) ci.addEventListener('click', () => {
+    const r = checkIn();
+    toast(r.msg);
+    if (r.ok) pagePoints(el);
+  });
+  const reg = document.getElementById('btnRegister');
+  if (reg) reg.addEventListener('click', () => openAuthModal('register'));
+  const login = document.getElementById('btnLogin');
+  if (login) login.addEventListener('click', () => openAuthModal('login'));
+}
+
+// ============ 页面：推广中心 ============
+function pagePromote(el) {
+  const loggedIn = isLoggedIn();
+  const code = loggedIn ? myInviteCode() : '';
+  const link = loggedIn ? inviteLink() : '';
+  const me = loggedIn ? users.find((u) => u.username === currentUser()) : null;
+  const invitedCount = me ? (me.inviteCount || 0) : 0;
+  const inviteEarned = me ? (me.inviteEarned || 0) : 0;
+  el.innerHTML = `
+    <section class="me">
+      <div class="page-head"><h2>推广中心</h2><p class="sub">邀请好友注册，双方都能获得积分奖励。</p></div>
+      ${loggedIn
+        ? `<div class="panel"><div class="panel-pad">
+          <h3>我的邀请码</h3>
+          <div class="invite-box">
+            <div class="invite-code">${esc(code)}</div>
+            <button class="btn btn-primary" id="btnCopyCode" type="button">复制邀请码</button>
+          </div>
+          <label class="field-label">邀请链接</label>
+          <div class="invite-link-row">
+            <input class="input" id="inviteLinkInput" value="${esc(link)}" readonly />
+            <button class="btn btn-ghost" id="btnCopyLink" type="button">复制链接</button>
+          </div>
+          <p class="modal-tip" style="margin-top:10px">好友通过该链接注册时，系统会自动填好你的邀请码；被邀请人再得 50 积分，你 +20 积分。</p>
+        </div></div>`
+        : `<div class="panel"><div class="panel-pad">
+          <h3>推广邀请</h3>
+          <p class="me-empty">当前未登录。注册或登录后即可获得专属邀请码与邀请链接，开始推广赚积分。</p>
+          <div class="detail-actions">
+            <button class="btn btn-primary" id="btnRegister" type="button">注册账户</button>
+            <button class="btn btn-ghost" id="btnLogin" type="button">登录</button>
+          </div>
+        </div></div>`}
+      ${loggedIn ? `<div class="admin-cards">
+        <div class="mini-stat"><b>${invitedCount}</b><span>已邀请人数</span></div>
+        <div class="mini-stat"><b>${inviteEarned}</b><span>邀请获得积分</span></div>
+      </div>` : ''}
+      <div class="panel"><div class="panel-pad">
+        <h3>邀请奖励规则</h3>
+        <div class="rules-grid">
+          <div class="rule-card">
+            <div class="rule-head"><span class="rule-name">邀请人</span><span class="rule-delta">+20</span></div>
+            <div class="rule-desc">好友通过你的邀请码完成注册，立即获得 20 积分。</div>
+          </div>
+          <div class="rule-card">
+            <div class="rule-head"><span class="rule-name">被邀请人</span><span class="rule-delta">+50</span></div>
+            <div class="rule-desc">注册时填写邀请码，额外获得 50 积分新人奖励。</div>
+          </div>
+        </div>
+      </div></div>
+    </section>`;
+  const cpCode = document.getElementById('btnCopyCode');
+  if (cpCode) cpCode.addEventListener('click', () => copyText(code, '邀请码已复制'));
+  const cpLink = document.getElementById('btnCopyLink');
+  if (cpLink) cpLink.addEventListener('click', () => copyText(link, '邀请链接已复制'));
+  const reg = document.getElementById('btnRegister');
+  if (reg) reg.addEventListener('click', () => openAuthModal('register'));
+  const login = document.getElementById('btnLogin');
+  if (login) login.addEventListener('click', () => openAuthModal('login'));
+}
+
+// 复制文本到剪贴板（带降级方案）
+function copyText(text, okMsg) {
+  if (!text) { toast('暂无可复制的内容'); return; }
+  const done = () => toast(okMsg || '已复制');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+function fallbackCopy(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动选择文本复制'); }
+  document.body.removeChild(ta);
 }
 
 // ============ 页面：数据大屏 ============
@@ -1006,10 +1256,12 @@ function renderUserBtn() {
   }
 }
 
-/* 注册/登录弹窗：mode = 'register' | 'login' */
+/* 注册/登录弹窗：mode = 'register' | 'login'；presetInv 用于邀请链接预填邀请码 */
 let authMode = 'login';
-function openAuthModal(mode) {
+let authPresetInv = '';
+function openAuthModal(mode, presetInv) {
   authMode = mode || 'login';
+  authPresetInv = presetInv || '';
   let modal = document.getElementById('authModal');
   if (!modal) {
     modal = document.createElement('div');
@@ -1023,11 +1275,21 @@ function openAuthModal(mode) {
           <button class="modal-close" id="authClose" aria-label="关闭">×</button>
         </div>
         <div class="modal-body">
-          <p class="modal-tip">账户数据保存在你的浏览器本地，仅用于本站的领取、收藏、订阅与导流额度记录。</p>
+          <p class="modal-tip">账户数据保存在你的浏览器本地，仅用于本站的领取、收藏、订阅、积分与导流额度记录。</p>
           <label class="field-label">用户名</label>
           <input id="authName" class="input" placeholder="至少 3 个字符" autocomplete="username" />
           <label class="field-label">密码</label>
           <input id="authPwd" class="input" type="password" placeholder="至少 6 位" autocomplete="current-password" />
+          <div id="authRegFields">
+            <label class="field-label">确认密码</label>
+            <input id="authPwd2" class="input" type="password" placeholder="请再次输入密码" autocomplete="new-password" />
+            <label class="field-label">邀请码 <span class="field-optional">（选填）</span></label>
+            <input id="authInv" class="input" placeholder="填写好友的邀请码，双方得积分" autocomplete="off" />
+            <label class="agree-line">
+              <input id="authAgree" type="checkbox" />
+              <span>我已阅读并同意 <a href="javascript:void(0)" id="agreeLink" class="agree-link">《用户协议》</a> 与 <a href="javascript:void(0)" id="privacyLink" class="agree-link">《隐私政策》</a></span>
+            </label>
+          </div>
           <p class="modal-msg" id="authMsg"></p>
         </div>
         <div class="modal-foot">
@@ -1043,9 +1305,13 @@ function openAuthModal(mode) {
       renderAuthModal();
     });
     document.getElementById('authSubmit').addEventListener('click', submitAuth);
-    ['authName', 'authPwd'].forEach((id) => {
+    ['authName', 'authPwd', 'authPwd2', 'authInv'].forEach((id) => {
       document.getElementById(id).addEventListener('keyup', (e) => { if (e.key === 'Enter') submitAuth(); });
     });
+    const agreeLink = document.getElementById('agreeLink');
+    if (agreeLink) agreeLink.addEventListener('click', (e) => { e.preventDefault(); toast('用户协议：本站为纯静态演示站点，账户数据仅保存在你的浏览器本地。'); });
+    const privacyLink = document.getElementById('privacyLink');
+    if (privacyLink) privacyLink.addEventListener('click', (e) => { e.preventDefault(); toast('隐私政策：本站不上传任何账户与业务数据，密码仅做本地哈希存储。'); });
   }
   renderAuthModal();
   modal.classList.add('show');
@@ -1063,20 +1329,49 @@ function renderAuthModal() {
   document.getElementById('authSwitch').textContent = isReg ? '已有账户？去登录' : '没有账户？去注册';
   document.getElementById('authMsg').textContent = '';
   document.getElementById('authMsg').className = 'modal-msg';
+  const regFields = document.getElementById('authRegFields');
+  if (regFields) regFields.style.display = isReg ? 'block' : 'none';
+  const invInput = document.getElementById('authInv');
+  if (invInput) invInput.value = isReg ? authPresetInv : '';
 }
 
 function submitAuth() {
   const name = document.getElementById('authName').value;
   const pwd = document.getElementById('authPwd').value;
   const msg = document.getElementById('authMsg');
-  const result = authMode === 'register' ? registerUser(name, pwd) : loginUser(name, pwd);
-  if (!result.ok) {
-    msg.textContent = result.msg;
-    msg.classList.add('error');
-    return;
+  if (authMode === 'register') {
+    const pwd2 = document.getElementById('authPwd2').value;
+    const agree = document.getElementById('authAgree');
+    const inv = document.getElementById('authInv').value;
+    if (pwd !== pwd2) {
+      msg.textContent = '两次输入的密码不一致';
+      msg.classList.add('error');
+      return;
+    }
+    if (agree && !agree.checked) {
+      msg.textContent = '请先勾选同意用户协议与隐私政策';
+      msg.classList.add('error');
+      return;
+    }
+    const result = registerUser(name, pwd, inv);
+    if (!result.ok) {
+      msg.textContent = result.msg;
+      msg.classList.add('error');
+      return;
+    }
+    msg.textContent = '注册成功，已自动登录，赠送 100 积分' + (inv.trim() ? '（含邀请奖励 50 积分）' : '');
+    msg.classList.add('ok');
+  } else {
+    const result = loginUser(name, pwd);
+    if (!result.ok) {
+      msg.textContent = result.msg;
+      msg.classList.add('error');
+      return;
+    }
+    msg.textContent = '登录成功';
+    msg.classList.add('ok');
   }
-  msg.textContent = authMode === 'register' ? '注册成功，已自动登录' : '登录成功';
-  msg.classList.add('ok');
+  authPresetInv = '';
   closeAuthModal();
   renderUserBtn();
   route();

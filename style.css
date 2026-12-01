@@ -470,6 +470,64 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
 .me-acc-meta{font-size:12px;color:#6d8ba8;margin-top:3px}
 .me-empty{font-size:13px;color:#8fa9c4;margin:0 0 14px;line-height:1.7}
 
+/* ============ 积分中心 / 推广中心 ============ */
+.points-hero{
+  display:flex;align-items:center;gap:26px;flex-wrap:wrap;
+  padding:18px 22px;border-radius:12px;
+  background:linear-gradient(135deg,rgba(0,229,255,.12),rgba(0,230,160,.08));
+  border:1px solid rgba(0,229,255,.3);
+}
+.points-num{
+  font-size:44px;font-weight:800;color:#00e5ff;font-family:Consolas,monospace;
+  text-shadow:0 0 20px rgba(0,229,255,.55);line-height:1.1;flex:none;
+}
+.points-label{font-size:13px;color:#8fa9c4;margin-bottom:12px}
+.rules-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.rule-card{
+  border:1px solid rgba(0,150,220,.22);border-radius:10px;padding:12px 14px;
+  background:rgba(6,22,44,.5);transition:.25s;
+}
+.rule-card:hover{border-color:rgba(0,229,255,.5);transform:translateY(-2px)}
+.rule-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rule-name{font-size:14px;font-weight:700;color:#e8f6ff}
+.rule-delta{
+  flex:none;font-size:13px;font-weight:700;color:#06243f;
+  background:linear-gradient(135deg,#00e5ff,#00e6a0);
+  border-radius:20px;padding:2px 12px;white-space:nowrap;
+}
+.rule-desc{font-size:12px;color:#8fa9c4;margin-top:6px;line-height:1.6}
+.log-list{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto}
+.log-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 14px;border-radius:8px;background:rgba(6,22,44,.5);
+  border:1px solid rgba(0,150,220,.15);
+}
+.log-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.log-main b{font-size:13px;color:#e8f6ff}
+.log-main span{font-size:11px;color:#6d8ba8}
+.log-delta{flex:none;font-size:14px;font-weight:700;font-family:Consolas,monospace}
+.log-delta.plus{color:#00e6a0}
+.invite-box{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  padding:16px 20px;border-radius:12px;
+  background:linear-gradient(135deg,rgba(255,176,32,.12),rgba(0,229,255,.08));
+  border:1px solid rgba(255,176,32,.35);margin-bottom:14px;
+}
+.invite-code{
+  font-size:28px;font-weight:800;letter-spacing:4px;color:#ffb020;
+  font-family:Consolas,monospace;text-shadow:0 0 16px rgba(255,176,32,.5);
+  flex:1;min-width:140px;word-break:break-all;
+}
+.invite-link-row{display:flex;gap:10px}
+.invite-link-row .input{flex:1;min-width:0}
+.field-optional{font-size:11px;color:#6d8ba8;font-weight:400}
+.agree-line{
+  display:flex;align-items:flex-start;gap:8px;margin-top:12px;
+  font-size:12px;color:#8fa9c4;line-height:1.6;cursor:pointer;
+}
+.agree-line input{margin-top:3px;flex:none;accent-color:#00e5ff;width:15px;height:15px}
+.agree-link{color:#00e5ff}
+
 /* ============ 移动端 ============ */
 @media (max-width:860px){
   .topbar{padding:0 14px;gap:10px;flex-wrap:wrap;height:auto;min-height:62px;padding-top:8px;padding-bottom:8px}
@@ -480,7 +538,11 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
   #app{padding:18px 14px 36px}
   .hero{padding:30px 22px}.hero h1{font-size:24px}
   .stats,.screen-grid,.admin-cards{grid-template-columns:repeat(2,1fr)}
-  .card-list,.detail-grid{grid-template-columns:1fr}
+  .card-list,.detail-grid,.rules-grid{grid-template-columns:1fr}
+  .points-hero{gap:16px;padding:16px}
+  .points-num{font-size:34px}
+  .invite-link-row{flex-direction:column}
+  .invite-link-row .btn{width:100%}
   .search-box{margin-left:0;width:100%}.search-box .input{flex:1;min-width:0}
   .platform-grid{grid-template-columns:repeat(2,1fr)}
   .table{font-size:12px}.table th,.table td{padding:8px 6px}
