@@ -97,6 +97,10 @@ const LICENSE_LABEL = { free: '免费', freemium: '免费增值', paid: '付费'
 let SOFTWARES = [];
 let SOFTWARE_CATEGORIES = [];
 
+/* GitHub 热门榜数据：由同目录 github-rank.json 同步注入（同步脚本从 GitHub Search API 拉取），
+ * 启动时注入，未注入时排行榜显示空态，不影响其他页面 */
+let GITHUB_RANK = null;
+
 const RESOURCES = [
   // —— 国内资源 ——
   { id: 1, title: 'DeepSeek 新用户免费额度', platform: 'deepseek', kind: 'llm_token', claim_method: 'free', region: 'domestic', quota: '免费 2000 万 tokens', deadline: '2026-12-30', tags: ['免费额度', 'LLM', '大模型'], url: 'https://platform.deepseek.com', risk: 0 },
@@ -460,6 +464,7 @@ const NAV = [
   { path: '/', label: '首页' },
   { path: '/resources', label: '资源库' },
   { path: '/softwares', label: '软件大全' },
+  { path: '/github-rank', label: 'GitHub 排行' },
   { path: '/screen', label: '数据大屏', href: './index.html' },
   { path: '/claims', label: '领取记录' },
   { path: '/favorites', label: '我的收藏' },
@@ -490,6 +495,7 @@ function route() {
     '/': pageHome,
     '/resources': pageResources,
     '/softwares': pageSoftwares,
+    '/github-rank': pageGithubRank,
     '/claims': pageClaims,
     '/favorites': pageFavorites,
     '/subscriptions': pageSubscriptions,
@@ -1017,6 +1023,108 @@ function pageSoftwareDetail(el, id) {
       </div>
     </section>`;
   bindAll(el);
+}
+
+// ============ 页面：GitHub 热门榜 ============
+/* 榜单主题标签（与同步脚本 QUERIES 的主题一致） */
+const GH_THEME_LABEL = { ai: 'AI 综合', llm: '大模型', agent: 'AI 智能体', devtools: '开发工具' };
+let ghState = { theme: '', keyword: '', sort: 'stars' };
+
+function pageGithubRank(el) {
+  el.innerHTML = `
+    <section class="softwares">
+      <div class="page-head">
+        <h2>GitHub 热门榜</h2>
+        <p class="sub">每日同步 GitHub 官方热门开源仓库，按主题与热度筛选，点击「仓库」直达项目主页。</p>
+      </div>
+      <div class="filters">
+        <div class="tabs" id="ghTabs">
+          <button class="tab ${ghState.theme === '' ? 'tab-active' : ''}" data-theme="">全部<span class="tab-count">${(GITHUB_RANK && GITHUB_RANK.repos || []).length}</span></button>
+          ${Object.entries(GH_THEME_LABEL).map(([k, v]) => `<button class="tab ${ghState.theme === k ? 'tab-active' : ''}" data-theme="${k}">${v}</button>`).join('')}
+        </div>
+        <div class="search-box">
+          <input id="fGhKeyword" class="input" placeholder="搜索仓库名称或简介…" value="${esc(ghState.keyword)}" />
+          <button id="btnGhSearch" class="btn btn-primary">搜索</button>
+        </div>
+        <select id="fGhSort" class="select">
+          <option value="stars">按 Stars</option>
+          <option value="forks">按 Forks</option>
+        </select>
+      </div>
+      <div id="ghList"></div>
+    </section>`;
+
+  document.getElementById('fGhSort').value = ghState.sort;
+
+  /* 主题 Tab：点击切换主题 */
+  document.getElementById('ghTabs').querySelectorAll('[data-theme]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ghState.theme = btn.getAttribute('data-theme');
+      document.getElementById('ghTabs').querySelectorAll('[data-theme]').forEach((b) => b.classList.toggle('tab-active', b === btn));
+      renderGithubRankList();
+    });
+  });
+
+  const apply = () => {
+    ghState.keyword = document.getElementById('fGhKeyword').value.trim();
+    ghState.sort = document.getElementById('fGhSort').value;
+    renderGithubRankList();
+  };
+  document.getElementById('btnGhSearch').addEventListener('click', apply);
+  document.getElementById('fGhKeyword').addEventListener('keyup', (e) => { if (e.key === 'Enter') apply(); });
+  document.getElementById('fGhSort').addEventListener('change', apply);
+  renderGithubRankList();
+}
+
+/* 榜单列表：主题筛选 + 关键词 + 排序 */
+function renderGithubRankList() {
+  const box = document.getElementById('ghList');
+  if (!GITHUB_RANK || !Array.isArray(GITHUB_RANK.repos)) {
+    box.innerHTML = `<div class="state empty">榜单数据尚未加载，请稍后刷新重试。</div>`;
+    return;
+  }
+  let list = GITHUB_RANK.repos.filter((r) => {
+    if (ghState.theme && !(r.categories || []).includes(ghState.theme)) return false;
+    if (ghState.keyword) {
+      const kw = ghState.keyword.toLowerCase();
+      const hay = (r.full_name + ' ' + (r.description || '') + ' ' + (r.topics || []).join(' ')).toLowerCase();
+      if (!hay.includes(kw)) return false;
+    }
+    return true;
+  });
+  if (ghState.sort === 'forks') list = [...list].sort((a, b) => b.forks - a.forks);
+
+  const updated = GITHUB_RANK.updatedAt ? new Date(GITHUB_RANK.updatedAt).toLocaleString('zh-CN', { hour12: false }) : '—';
+  if (!list.length) {
+    box.innerHTML = `<div class="state empty">暂无符合条件的仓库，试试调整筛选条件。</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div class="result-count">更新于 <b>${esc(updated)}</b>，共 <b>${list.length}</b> 个仓库</div>
+    <div class="card-list">${list.map(ghCard).join('')}</div>`;
+}
+
+/* 榜单卡片：排名 + 仓库名 + 主题徽章 + 简介 + 指标 + 直达仓库 */
+function ghCard(r) {
+  const themes = (r.categories || []).map((c) => GH_THEME_LABEL[c] || c);
+  const medal = r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`;
+  return `
+    <div class="card gh-card">
+      <div class="card-head">
+        <span class="gh-rank">${medal}</span>
+        <span class="card-title"><a href="${esc(r.url)}" target="_blank" rel="noopener nofollow">${esc(r.full_name)}</a></span>
+        ${themes.map((t) => `<span class="badge badge-cat">${esc(t)}</span>`).join('')}
+      </div>
+      ${r.description ? `<div class="card-desc">${esc(r.description)}</div>` : ''}
+      <div class="card-tags">${(r.topics || []).slice(0, 5).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('')}</div>
+      <div class="card-foot">
+        <span class="gh-stat">⭐ ${Number(r.stars).toLocaleString()}</span>
+        <span class="gh-stat">🍴 ${Number(r.forks).toLocaleString()}</span>
+        <span class="gh-stat">${esc(r.language || '多语言')}</span>
+        ${r.license ? `<span class="gh-stat">${esc(r.license)}</span>` : ''}
+        <a class="btn btn-primary btn-sm" href="${esc(r.url)}" target="_blank" rel="noopener nofollow">仓库 →</a>
+      </div>
+    </div>`;
 }
 
 // ============ 页面：领取记录 ============
@@ -1737,6 +1845,14 @@ async function boot() {
   } catch {
     /* data.json 不可用时软件大全显示空态，不影响其他页面 */
   }
+  try {
+    /* GitHub 热门榜数据：独立文件，失败时排行榜显示空态，不影响其他页面 */
+    const res = await fetch('github-rank.json?t=' + Date.now(), { cache: 'no-store' });
+    if (res.ok) {
+      const rank = await res.json();
+      if (rank && Array.isArray(rank.repos)) GITHUB_RANK = rank;
+    }
+  } catch { /* 忽略 */ }
   route();
 }
 boot();
