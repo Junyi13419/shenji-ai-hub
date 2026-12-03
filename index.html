@@ -238,7 +238,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .t-line .vl small{color:var(--sub);font-weight:400;font-size:11px;margin-left:2px}
 
 /* --- 右栏 环形大数字 --- */
-.p-users{height:250px}
+.p-users{height:210px}
 .user-bd{display:flex;align-items:center;gap:16px;padding:12px 14px}
 .big-ring{width:150px;height:150px;flex:none;border-radius:50%;position:relative;display:grid;place-items:center;
   background:conic-gradient(var(--cyan) 0 62%,rgba(10,40,72,.85) 62% 100%);
@@ -259,7 +259,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .u-line:nth-child(3){border-color:var(--orange)}
 
 /* --- 右栏 运营 --- */
-.p-ops{height:372px}
+.p-ops{height:280px}
 .ops-top{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}
 .ops-main{padding:10px 12px;background:rgba(10,42,80,.5);border:1px solid rgba(0,140,210,.25)}
 .ops-main .om-num{font-size:27px;font-weight:800;color:var(--cyan);text-shadow:0 0 10px rgba(0,190,255,.6)}
@@ -284,6 +284,28 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
 .cmp-row .track{height:13px;background:rgba(8,32,64,.9);border-radius:2px;overflow:hidden}
 .cmp-row .fill{height:100%;border-radius:2px;box-shadow:0 0 10px currentColor;transition:width .8s}
 .cmp-row .val{text-align:right;color:#fff;font-weight:700}
+
+/* --- 右栏 GitHub 热门 --- */
+.p-gh{height:250px}
+.gh-list{display:flex;flex-direction:column;gap:9px}
+.gh-row{display:grid;grid-template-columns:112px 1fr 92px;align-items:center;gap:10px;
+  font-size:13px;cursor:pointer;padding:2px 4px;border-radius:3px;transition:.2s}
+.gh-row:hover{background:rgba(0,140,220,.12)}
+.gh-name{color:#cfe4fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gh-name a{color:#cfe4fa;text-decoration:none}
+.gh-name a:hover{color:var(--cyan)}
+.gh-track{height:12px;background:rgba(10,40,72,.9);border:1px solid rgba(0,130,200,.25);
+  border-radius:2px;overflow:hidden;position:relative}
+.gh-fill{height:100%;border-radius:2px;position:relative;
+  box-shadow:0 0 10px currentColor;transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.gh-fill::after{content:"";position:absolute;right:0;top:0;bottom:0;width:3px;background:#fff;opacity:.7}
+.gh-val{text-align:right;color:#fff;font-weight:700}
+.gh-val small{color:var(--sub);font-weight:400;font-size:11px;margin-left:3px}
+.gh-empty{color:#7fa8d0;font-size:13px;text-align:center;padding-top:44px}
+.gh-drill-link{display:inline-block;margin-top:6px;padding:7px 18px;font-size:14px;color:#02121f;
+  font-weight:700;text-decoration:none;border-radius:3px;
+  background:linear-gradient(180deg,#00e5ff,#2f8fff);box-shadow:0 0 12px rgba(0,200,255,.5)}
+.gh-drill-link:hover{filter:brightness(1.12)}
 
 /* --- 右栏 折线图 --- */
 .p-trend{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -459,6 +481,11 @@ html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);
           </div>
         </div>
       </div>
+      <div class="panel p-gh">
+        <div class="p-hd"><div class="p-title"><span class="arrow">❯</span><span class="bar"></span>GitHub 热门</div>
+          <div class="switch"><span class="sw on" data-ghtheme="">全部</span><span class="sw" data-ghtheme="ai">AI</span><span class="sw" data-ghtheme="llm">大模型</span></div></div>
+        <div class="p-bd"><div class="gh-list" id="ghList"></div></div>
+      </div>
       <div class="panel p-trend">
         <div class="p-hd"><div class="p-title"><span class="arrow">❯</span><span class="bar"></span>数据对比</div>
           <div class="switch"><span class="sw on" data-trend="collect">收录趋势</span><span class="sw" data-trend="claim">领取趋势</span></div></div>
@@ -489,6 +516,8 @@ let TREND=[];              // 近 N 天趋势（实时）
 let PLATFORM_DIST=[];      // 平台分布（实时）
 let CLAIM_DIST=[];         // 领取方式分布（实时）
 let TAG_DIST=[];           // 标签分布（实时）
+let GH_RANK=[];           // GitHub 热门榜单（github-rank.json，独立文件）
+let ghTheme='';
 let rankMode='res',trendMode='collect',lastOk=false;
 
 function claimOf(c){return CLAIM_LABEL[c]||c}
@@ -538,6 +567,11 @@ async function fetchLive(){
       tags:Array.isArray(r.tags)?r.tags:(()=>{try{return JSON.parse(r.tags||'[]')}catch{return []}})(),
       status:r.status,
     }));
+    // GitHub 热门榜：独立文件，失败时不影响大屏其他数据
+    try{
+      const gr=await fetch('github-rank.json?t='+Date.now(),{cache:'no-store'});
+      if(gr.ok){const gd=await gr.json();GH_RANK=(gd&&Array.isArray(gd.repos))?gd.repos:[]}
+    }catch{GH_RANK=[]}
     renderAll();
     setStatus(true,'本地数据 '+new Date().toLocaleTimeString('zh-CN'));
   }catch(err){
@@ -625,6 +659,18 @@ function renderOps(){
     });
   }
 }
+function renderGithubRank(){
+  const list=GH_RANK.filter(r=>!ghTheme||(r.categories||[]).includes(ghTheme)).slice(0,6);
+  const max=Math.max(1,...list.map(r=>r.stars));
+  const colors=['#ff9d2e','#ffb43a','#2f9fff','#00e5ff','#00d9a0','#7b8cff'];
+  const box=document.getElementById('ghList');
+  if(!list.length){box.innerHTML='<div class="gh-empty">暂无榜单数据</div>';return}
+  box.innerHTML=list.map((r,i)=>
+    `<div class="gh-row" data-ghrepo="${r.full_name}">
+       <span class="gh-name"><a href="${r.url}" target="_blank" rel="noopener nofollow">${r.full_name}</a></span>
+       <div class="gh-track"><div class="gh-fill" style="width:${r.stars/max*100}%;background:linear-gradient(90deg,${colors[i]}88,${colors[i]});color:${colors[i]}"></div></div>
+       <span class="gh-val">${r.stars.toLocaleString()}<small>★</small></span></div>`).join('');
+}
 function renderTrend(mode){
   trendMode=mode;
   // 从真实 TREND 取数：collect=资源新增，claim=领取
@@ -656,7 +702,7 @@ function renderTrend(mode){
 }
 function renderAll(){
   renderBigCards();renderRank(rankMode);renderTable();renderKpi();
-  renderTrio();renderUsers();renderOps();renderTrend(trendMode);
+  renderTrio();renderUsers();renderOps();renderGithubRank();renderTrend(trendMode);
 }
 
 /* Tab 切换（300ms 缓动 + 联动） */
@@ -666,6 +712,7 @@ document.querySelectorAll('.sw').forEach(sw=>sw.addEventListener('click',()=>{
   sw.classList.add('on');
   if(sw.dataset.rank)renderRank(sw.dataset.rank);
   if(sw.dataset.trend)renderTrend(sw.dataset.trend);
+  if(sw.dataset.ghtheme!==undefined){ghTheme=sw.dataset.ghtheme;renderGithubRank()}
 }));
 document.querySelectorAll('.nav-tab').forEach(t=>t.addEventListener('click',()=>{
   document.querySelectorAll('.nav-tab').forEach(x=>x.classList.remove('active'));
@@ -693,7 +740,25 @@ function filterBy(type,key){
     default:return {title:'明细',items:[]};
   }
 }
+/* GitHub 榜单行下钻：复用浮层显示仓库详情 */
+function showGhDrill(r){
+  drillTitle.textContent='仓库详情 · '+r.full_name;
+  drillList.innerHTML=`<div class="drill-item">
+    <div><div class="t">${r.full_name}</div><div class="m">${r.description||'暂无简介'}</div></div>
+    <div class="q">⭐ ${r.stars.toLocaleString()}</div></div>
+    <div class="drill-item">
+      <div><div class="t">指标</div><div class="m">🍴 ${r.forks.toLocaleString()} forks · ${r.language||'多语言'} · ${r.license||'未声明协议'}</div></div>
+    </div>
+    <div class="drill-item" style="border-left-color:#ffd24a">
+      <div><div class="t">主题分类</div><div class="m">${(r.categories||[]).map(c=>({ai:'AI 综合',llm:'大模型',agent:'AI 智能体',devtools:'开发工具'}[c]||c)).join('、')||'未分类'}</div></div>
+    </div>
+    <a class="gh-drill-link" href="${r.url}" target="_blank" rel="noopener nofollow">前往仓库 →</a>`;
+  drill.classList.add('show');
+}
 document.addEventListener('click',e=>{
+  if(e.target.closest('a'))return;
+  const gr=e.target.closest('.gh-row');
+  if(gr){const r=GH_RANK.find(x=>x.full_name===gr.dataset.ghrepo);if(r)showGhDrill(r);return}
   const el=e.target.closest('[data-drill]');
   if(el){const {title,items}=filterBy(el.dataset.drill,el.dataset.key);showDrill(title,items)}
 });
