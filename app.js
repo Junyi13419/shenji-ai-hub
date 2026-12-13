@@ -1833,25 +1833,48 @@ document.getElementById('userBtn').addEventListener('click', (e) => {
   else openAuthModal('login');
 });
 window.addEventListener('hashchange', route);
+/* 公开站静态数据本地缓存（2026-12-13 用户要求：刷新页面不再重新拉数据）
+ * 策略：localStorage 缓存 + 10 分钟 TTL（与每日同步节奏、GitHub Pages CDN max-age=600 对齐）。
+ * 刷新页面时若缓存新鲜，直接渲染、零网络请求；仅缓存过期时才拉取一次，
+ * 拉取失败自动退回旧缓存，避免数据从空态闪烁。 */
+const CACHE_TTL_MS = 10 * 60 * 1000;
+async function fetchCachedJson(url, cacheKey) {
+  const now = Date.now();
+  let fresh = null, stale = null;
+  try {
+    const raw = localStorage.getItem('sj_' + cacheKey);
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (obj && obj._ts) {
+        if (now - obj._ts < CACHE_TTL_MS) fresh = obj.data;
+        else stale = obj.data;
+      }
+    }
+  } catch { /* 缓存损坏则忽略，按无缓存处理 */ }
+  if (fresh !== null) return fresh;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    try { localStorage.setItem('sj_' + cacheKey, JSON.stringify({ _ts: now, data })); } catch (e) {}
+    return data;
+  } catch {
+    return stale !== null ? stale : null;
+  }
+}
 /** 启动：先注入 data.json（软件大全等同步数据）再渲染首屏，避免软件页先空后闪 */
 async function boot() {
   try {
-    const res = await fetch('data.json?t=' + Date.now(), { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.softwares)) SOFTWARES = data.softwares;
-      if (Array.isArray(data.softwareCategories)) SOFTWARE_CATEGORIES = data.softwareCategories;
-    }
+    const data = await fetchCachedJson('data.json', 'cache_data_json');
+    if (data && Array.isArray(data.softwares)) SOFTWARES = data.softwares;
+    if (data && Array.isArray(data.softwareCategories)) SOFTWARE_CATEGORIES = data.softwareCategories;
   } catch {
     /* data.json 不可用时软件大全显示空态，不影响其他页面 */
   }
   try {
     /* GitHub 热门榜数据：独立文件，失败时排行榜显示空态，不影响其他页面 */
-    const res = await fetch('github-rank.json?t=' + Date.now(), { cache: 'no-store' });
-    if (res.ok) {
-      const rank = await res.json();
-      if (rank && Array.isArray(rank.repos)) GITHUB_RANK = rank;
-    }
+    const rank = await fetchCachedJson('github-rank.json', 'cache_github_rank');
+    if (rank && Array.isArray(rank.repos)) GITHUB_RANK = rank;
   } catch { /* 忽略 */ }
   route();
 }
